@@ -375,7 +375,7 @@ const S = {
 let store, user = null, room = null, confirmReset = null;
 /* ---------- login ด้วยรหัสพนักงาน (Firebase Email/Password แบบอีเมลสมมุติ) ---------- */
 let AUTH = null, FB_CFG = {}, started = false; // AUTH = firebase.auth() เมื่อออนไลน์ · null = โหมดทดลองในเครื่อง
-const PSEUDO = '@office-rota.local';               // ไม่ใช่อีเมลจริง ไม่มีการส่งเมล
+const PSEUDO = '@office-rota.com';                // ไม่ใช่อีเมลจริง ไม่มีการส่งเมล
 const CODE_RE = /^[0-9A-Za-z]{1,30}$/;
 const MIN_PW = 10;
 const emailOf = c => String(c).trim().toLowerCase() + PSEUDO;
