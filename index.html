@@ -167,6 +167,10 @@ tfoot td.fz1,tfoot td.fz2{background:var(--surface-2)}
 /* action bar + modal + toast */
 .actionbar{position:fixed;left:0;right:0;bottom:0;z-index:30;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));background:var(--surface);border-top:2px solid var(--s-line);display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:center}
 .actionbar p{margin:0;max-width:760px}
+#gate:not(:empty){position:fixed;inset:0;z-index:60;background:var(--bg);display:grid;place-items:center;padding:16px;overflow:auto}
+#gate .card{max-width:400px;width:100%;display:grid;gap:8px}
+#gate input{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:42px;width:100%}
+.ferr{margin:0;color:var(--danger);font-size:14px}
 .overlay{position:fixed;inset:0;z-index:40;background:color-mix(in srgb,#0b1216 45%,transparent);display:grid;place-items:center;padding:16px}
 .modal{background:var(--surface);border-radius:14px;border:1px solid var(--line);max-width:520px;width:100%;padding:22px;display:grid;gap:14px;max-height:90vh;overflow:auto}
 .swapviz{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center}
@@ -248,15 +252,17 @@ pre.code{background:var(--surface-2);border:1px solid var(--line);border-radius:
       <div class="spacer"></div>
       <div class="who">
         <span class="pill" id="online"><span class="dot"></span><span id="onlineTxt">ออฟไลน์ · local</span></span>
-        <label for="meSel" class="small muted">ฉันคือ · I am</label>
+        <label for="meSel" class="small muted" id="meLbl">ฉันคือ · I am</label>
         <select id="meSel" aria-label="เลือกชื่อของคุณ"></select>
+        <span id="meTxt" class="pill" hidden></span>
+        <button type="button" class="btn" id="logoutBtn" data-act="logout" hidden>ออกจากระบบ · Log out</button>
       </div>
     </div>
     <nav class="tabs" role="tablist" id="tabs"></nav>
   </div>
 </header>
 <main class="wrap"><div id="app" class="view"></div></main>
-<div id="bar"></div><div id="modal"></div><div id="toast"></div>
+<div id="bar"></div><div id="modal"></div><div id="toast"></div><div id="gate"></div>
 
 <script>
 // ======================================================================
@@ -274,7 +280,7 @@ const FIREBASE_CONFIG = {
 (() => {
 const LEGACY_YEAR = 2027; // ตารางปีแรกเก็บที่ setup/main ปีอื่นเก็บที่ setup/y<ปี>
 const YEAR_MIN = 2025, YEAR_MAX = 2035;
-let YEAR = (() => { const y = +lsGet0('rota.year'); return y >= YEAR_MIN && y <= YEAR_MAX ? y : LEGACY_YEAR; })();
+let YEAR = (() => { const y = new Date().getFullYear(); return y >= YEAR_MIN && y <= YEAR_MAX ? y : LEGACY_YEAR; })(); // เริ่มที่ปีปัจจุบันของระบบ
 function lsGet0(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }
 const cfgPath = y => y === LEGACY_YEAR ? 'setup/main' : 'setup/y' + y;
 const yearOfDoc = (id, d) => id === 'main' ? (+d?.year || LEGACY_YEAR) : +String(id).replace(/^y/, '');
@@ -350,6 +356,8 @@ const dowOf = s => new Date(s+'T00:00:00Z').getUTCDay();
 const localDate = t => { const d = new Date(t); return iso(d.getFullYear(), d.getMonth(), d.getDate()); };
 const todayISO = () => localDate(Date.now());
 const dmy = s => { const [y,m,d] = String(s).split('-'); return `${d}/${m}/${y}`; };
+// dd/mm/yyyy (ปี พ.ศ. ก็ได้) → yyyy-mm-dd · วันที่ไม่มีจริงคืนค่าว่าง
+const parseDMY = t => { const m = String(t || '').trim().match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/); if (!m) return ''; let y = +m[3]; if (y > 2400) y -= 543; const dt = new Date(Date.UTC(y, +m[2] - 1, +m[1])); return dt.getUTCFullYear() === y && dt.getUTCMonth() === +m[2] - 1 && dt.getUTCDate() === +m[1] ? `${y}-${pad(m[2])}-${pad(m[1])}` : ''; };
 const fmtDay = s => `${TH_D[dowOf(s)]} ${dmy(s)}`;
 const fmtTime = t => { const d = new Date(t); return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const byCode = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true });
@@ -360,14 +368,133 @@ const lsSet = (k,v) => { try { localStorage.setItem(k, JSON.stringify(v)); } cat
 const S = {
   cfg: null, cfgs: {}, cfgLoaded: false, changes: [], leaves: [], pins: {}, admins: null, lv: new Map(), year: YEAR, tab: lsGet('rota.tab') || 'cal',
   month: (new Date().getFullYear() === YEAR ? new Date().getMonth() : 0),
-  me: { id: null, code: lsGet('rota.me') || '' }, canWrite: true, isAdmin: true,
+  me: { id: null, code: '' }, authed: false, authErr: '', canWrite: true, isAdmin: true,
   sel: null, filter: '', personBatch: 'all', histView: lsGet('rota.hist') === 'leave' ? 'leave' : 'swap', psort: lsGet('rota.psort') || {k: 'code', dir: 1}, live: false, peers: 0, dl: null, sched: null,
   rosterDraft: null, draftHol: null, editMode: false, adminOk: false, importNote: '', holMonth: 'all'
 };
 let store, user = null, room = null, confirmReset = null;
+/* ---------- login ด้วยรหัสพนักงาน (Firebase Email/Password แบบอีเมลสมมุติ) ---------- */
+let AUTH = null, FB_CFG = {}, started = false; // AUTH = firebase.auth() เมื่อออนไลน์ · null = โหมดทดลองในเครื่อง
+const PSEUDO = '@office-rota.local';               // ไม่ใช่อีเมลจริง ไม่มีการส่งเมล
+const CODE_RE = /^[0-9A-Za-z]{1,30}$/;
+const MIN_PW = 10;
+const emailOf = c => String(c).trim().toLowerCase() + PSEUDO;
+const codeOfEmail = e => { e = String(e || '').toLowerCase(); if (!e.endsWith(PSEUDO)) return ''; const c = e.slice(0, -PSEUDO.length); return CODE_RE.test(c) ? c : ''; };
+function authMsg(e) {
+  const c = e?.code || '';
+  if (/invalid-credential|wrong-password|user-not-found|invalid-email|invalid-login/.test(c)) return 'รหัสพนักงานหรือรหัสผ่านไม่ถูกต้อง · Wrong code or password';
+  if (/too-many-requests/.test(c)) return 'ลองผิดหลายครั้งเกินไป ระบบล็อกชั่วคราว รอสักครู่แล้วลองใหม่';
+  if (/network-request-failed/.test(c)) return 'เชื่อมต่ออินเทอร์เน็ตไม่ได้ ลองใหม่อีกครั้ง';
+  if (/user-disabled/.test(c)) return 'บัญชีนี้ถูกระงับ ติดต่อ admin';
+  if (/weak-password/.test(c)) return 'รหัสผ่านง่ายเกินไป';
+  if (/requires-recent-login/.test(c)) return 'ต้องเข้าสู่ระบบใหม่ก่อนเปลี่ยนรหัส';
+  if (/operation-not-allowed/.test(c)) return 'ยังไม่ได้เปิด Email/Password ใน Firebase (ดูคู่มือ)';
+  return 'ไม่สำเร็จ (' + (c || 'error') + ')';
+}
+function pwProblem(pw, code) {
+  if (pw.length < MIN_PW) return `รหัสผ่านต้องมีอย่างน้อย ${MIN_PW} ตัว`;
+  if (pw.toLowerCase().includes(String(code).toLowerCase())) return 'รหัสผ่านต้องไม่มีรหัสพนักงานอยู่ข้างใน';
+  if (/^(.)\1+$/.test(pw) || /^(0123456789|1234567890|abcdefghij)/i.test(pw)) return 'รหัสผ่านเดาง่ายเกินไป';
+  return '';
+}
+const gateEl = () => document.getElementById('gate');
+function gateLogin(msg = '') {
+  gateEl().innerHTML = `<form id="loginForm" class="card" novalidate>
+    <h1 style="font-size:22px;margin:0">ตารางเข้า Office</h1>
+    <p class="muted" style="margin:0 0 6px">เข้าสู่ระบบด้วยรหัสพนักงาน · Sign in with your employee code</p>
+    <label for="loginCode" class="small muted">รหัสพนักงาน · Employee code</label>
+    <input id="loginCode" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="30">
+    <p id="loginCodeErr" class="ferr" hidden></p>
+    <label for="loginPw" class="small muted">รหัสผ่าน · Password</label>
+    <input type="password" id="loginPw" name="password" autocomplete="current-password">
+    <p id="loginErr" class="ferr" ${msg ? '' : 'hidden'}>${esc(msg)}</p>
+    <button type="submit" class="btn primary" id="loginBtn" style="min-height:42px">${ic('check')}เข้าสู่ระบบ · Sign in</button>
+    <p class="small muted" style="margin:6px 0 0">ครั้งแรกใช้รหัสชั่วคราวที่ admin ส่งให้ แล้วระบบจะให้ตั้งรหัสใหม่ · ลืมรหัสผ่าน ติดต่อ admin หลัก ${esc(PIN_ADMIN)}</p>
+  </form>`;
+  document.getElementById('loginCode')?.focus();
+}
+function gateNewPw(msg = '') {
+  gateEl().innerHTML = `<form id="newPwForm" class="card" novalidate>
+    <h2 style="margin:0">${ic('lock')} ตั้งรหัสผ่านใหม่ <span class="en">Set your password</span></h2>
+    <p style="margin:0"><b>${esc(S.me.code)}</b> · เข้าครั้งแรก (หรือ admin เพิ่งตั้งรหัสชั่วคราวให้) ต้องตั้งรหัสผ่านของคุณเองก่อนใช้งาน</p>
+    <p class="small muted" style="margin:0">อย่างน้อย ${MIN_PW} ตัว · ห้ามมีรหัสพนักงานอยู่ข้างใน · แนะนำเป็นวลีที่จำง่าย เช่น คำ 3 คำต่อกัน</p>
+    <input type="text" name="username" value="${esc(S.me.code)}" autocomplete="username" hidden>
+    <label for="npw1" class="small muted">รหัสผ่านใหม่ · New password</label>
+    <input type="password" id="npw1" autocomplete="new-password">
+    <label for="npw2" class="small muted">ยืนยันรหัสผ่านใหม่ · Confirm</label>
+    <input type="password" id="npw2" autocomplete="new-password">
+    <p id="npwErr" class="ferr" ${msg ? '' : 'hidden'}>${esc(msg)}</p>
+    <div class="row"><button type="submit" class="btn primary" id="npwBtn">${ic('check')}บันทึกรหัสผ่าน</button><button type="button" class="btn" data-act="logout">ออกจากระบบ</button></div>
+  </form>`;
+  document.getElementById('npw1')?.focus();
+}
+function enterApp() { gateEl().innerHTML = ''; if (!started) { started = true; start(); } render(); }
+async function onAuth(u) {
+  if (!u) { S.authed = false; S.me.code = ''; S.me.id = null; gateLogin(); return; }
+  const c = codeOfEmail(u.email);
+  if (!c) { try { await AUTH.signOut(); } catch {} return; } // บัญชีแบบเก่า (anonymous) หรืออีเมลอื่น: ออกจากระบบ
+  S.me.id = u.uid; S.me.code = c; S.authed = true;
+  let ok = false;
+  try { ok = await store.pwOk(c, u.uid); }
+  catch (e) { gateLogin('อ่านข้อมูลบัญชีไม่ได้ (' + (e?.code || 'error') + ') · ตรวจ Firestore Rules ตามคู่มือ'); try { await AUTH.signOut(); } catch {} return; }
+  if (!ok) { gateNewPw(); return; }
+  enterApp();
+}
+async function logout() { try { if (AUTH) await AUTH.signOut(); } catch {} location.reload(); }
+// รหัสพนักงานที่มีตัวอักษร: อีเมลเป็นตัวเล็กเสมอ จับคู่กับรายชื่อจริงหลังโหลดข้อมูล
+function normMe() { if (!AUTH || !S.me.code) return; const e = (S.cfg?.employees || []).find(x => String(x.code).toLowerCase() === S.me.code.toLowerCase()); if (e && e.code !== S.me.code) S.me.code = String(e.code); }
+const tempPw = () => { const A = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const r = crypto.getRandomValues(new Uint32Array(12)); return [...r].map(x => A[x % A.length]).join(''); };
+async function bulkCreate() {
+  if (!AUTH || !isOwner() || !S.adminOk) return;
+  const me = S.me.code.toLowerCase();
+  const codes = [...new Set((S.cfg?.employees || []).map(e => String(e.code)).filter(c => CODE_RE.test(c) && c.toLowerCase() !== me))].sort(byCode);
+  if (!codes.length) { toast('ยังไม่มีรายชื่อพนักงาน'); return; }
+  const msg = document.getElementById('bulkMsg'), btn = document.getElementById('bulkBtn');
+  if (btn) btn.disabled = true;
+  const app2 = firebase.apps.find(a => a.name === 'bulk') || firebase.initializeApp(FB_CFG, 'bulk');
+  const a2 = app2.auth(); try { await a2.setPersistence(firebase.auth.Auth.Persistence.NONE); } catch {}
+  const made = [], had = [], bad = []; let stop = '';
+  for (const [i, c] of codes.entries()) {
+    if (msg) msg.textContent = `กำลังสร้าง ${i + 1}/${codes.length} …`;
+    const pw = tempPw();
+    try { await a2.createUserWithEmailAndPassword(emailOf(c), pw); made.push([c, empName(c), pw]); try { await a2.signOut(); } catch {} }
+    catch (e) {
+      const k = e?.code || '';
+      if (k === 'auth/email-already-in-use') had.push(c);
+      else if (/admin-restricted|operation-not-allowed/.test(k)) { stop = 'Firebase ยังปิดการสร้างบัญชีอยู่: เปิด Authentication › Settings › User actions › Enable create (sign-up) ชั่วคราว แล้วกดใหม่'; break; }
+      else if (/too-many-requests/.test(k)) { stop = 'Firebase จำกัดจำนวนการสร้างต่อชั่วโมง รอประมาณ 1 ชั่วโมงแล้วกดอีกครั้ง (ระบบจะข้ามคนที่สร้างแล้ว)'; break; }
+      else bad.push(c + ' (' + k + ')');
+    }
+    await new Promise(r => setTimeout(r, 250));
+  }
+  if (btn) btn.disabled = false; if (msg) msg.textContent = '';
+  if (made.length) {
+    const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+    const csv = '\ufeff' + [['รหัสพนักงาน', 'ชื่อ', 'รหัสผ่านชั่วคราว'], ...made].map(r => r.map(q).join(',')).join('\r\n');
+    await saveBlob(`office-rota-accounts-${todayISO()}.csv`, new Blob([csv], { type: 'text/csv' }));
+  }
+  modal(`<h2>${ic('users')} ผลการสร้างบัญชี <span class="en">Accounts</span></h2>
+    <p style="margin:0">สร้างใหม่ <b>${made.length}</b> บัญชี${made.length ? ' · ดาวน์โหลดไฟล์ CSV รหัสชั่วคราวแล้ว ส่งให้แต่ละคนแบบส่วนตัว แล้วลบไฟล์ทิ้ง' : ''}</p>
+    <p class="small muted" style="margin:0">มีบัญชีอยู่แล้ว ${had.length} คน${had.length ? ': ' + esc(had.join(', ')) : ''}</p>
+    ${bad.length ? `<p class="ferr">สร้างไม่สำเร็จ: ${esc(bad.join(', '))}</p>` : ''}
+    ${stop ? `<p class="ferr">${esc(stop)}</p>` : ''}
+    <p class="small" style="margin:0">${ic('lock')} เสร็จแล้วอย่าลืม <b>ปิด Enable create (sign-up)</b> ใน Firebase Console</p>
+    <div class="modal-actions"><button class="btn primary" data-close="1">ปิด</button></div>`);
+}
+function accountsCard() {
+  if (!AUTH || !isOwner()) return '';
+  return `<div class="card"><div class="sec-h"><div class="badge-ic" style="background:var(--me-soft);color:var(--me-deep)">${ic('users')}</div><div><h2>บัญชีผู้ใช้ <span class="en">Accounts</span></h2><p class="small muted" style="margin:0">เห็นได้เฉพาะ ${esc(PIN_ADMIN)} · สร้างบัญชีให้พนักงานในรายชื่อที่ยังไม่มีบัญชี ระบบสุ่มรหัสชั่วคราวให้และดาวน์โหลดเป็นไฟล์ CSV · เจ้าของบัญชีต้องตั้งรหัสใหม่ตอนเข้าครั้งแรก</p></div></div>
+    <ol class="small" style="margin:0 0 10px;padding-left:20px;display:grid;gap:4px">
+      <li>Firebase Console › Authentication › Settings › User actions › เปิด <b>Enable create (sign-up)</b> ชั่วคราว</li>
+      <li>กดปุ่มด้านล่าง (คนที่มีบัญชีแล้วจะถูกข้าม)</li>
+      <li>ปิด <b>Enable create (sign-up)</b> ทันทีที่เสร็จ</li></ol>
+    <div class="row"><button type="button" class="btn primary" id="bulkBtn" data-act="bulkCreate">${ic('users')}สร้างบัญชีที่ยังไม่มี</button><span id="bulkMsg" class="small muted" role="status"></span></div>
+    <p class="small muted" style="margin:10px 0 0"><b>มีคนลืมรหัส:</b> Firebase Console › Authentication › Users › ลบบัญชีของคนนั้น แล้วกดปุ่มนี้อีกครั้ง ระบบจะสร้างให้ใหม่เฉพาะคนนั้นพร้อมรหัสชั่วคราว</p></div>`;
+}
 
 /* ---------- stores: live (Firebase Firestore) or local fallback ---------- */
 const BACKUP_COLS = ['setup', 'changes', 'leaves', 'pins', 'roles'];
+const backupCols = () => AUTH ? BACKUP_COLS.filter(c => c !== 'pins') : BACKUP_COLS; // ออนไลน์ไม่ใช้ pins แล้ว
 function dbStore(db) {
   const err = e => { toast('การเชื่อมต่อข้อมูลมีปัญหา: ' + (e?.code || 'unavailable')); };
   return {
@@ -384,8 +511,10 @@ function dbStore(db) {
     setPin: (id, d) => db.doc('pins/' + id).set(d),
     onAdmins: cb => db.doc('roles/admins').onSnapshot(d => cb(d.exists ? d.data() : null), err),
     setAdmins: d => db.doc('roles/admins').set(d),
-    dump: async () => { const out = {}; for (const c of BACKUP_COLS) { const q = await db.collection(c).get(); out[c] = {}; q.docs.forEach(d => out[c][d.id] = d.data()); } return out; },
-    restore: async cols => { const all = []; BACKUP_COLS.forEach(c => Object.entries(cols[c] || {}).forEach(([id, v]) => all.push([c + '/' + id, v])));
+    pwOk: async (c, uid) => { const d = await db.doc('pwset/' + c).get(); return d.exists && d.data()?.uid === uid; },
+    markPw: (c, uid) => db.doc('pwset/' + c).set({ uid, setAt: new Date().toISOString() }),
+    dump: async () => { const out = {}; for (const c of backupCols()) { const q = await db.collection(c).get(); out[c] = {}; q.docs.forEach(d => out[c][d.id] = d.data()); } return out; },
+    restore: async cols => { const all = []; backupCols().forEach(c => Object.entries(cols[c] || {}).forEach(([id, v]) => all.push([c + '/' + id, v])));
       for (let i = 0; i < all.length; i += 400) { const b = db.batch(); all.slice(i, i + 400).forEach(([p, v]) => b.set(db.doc(p), v)); await b.commit(); } return all.length; }
   };
 }
@@ -507,7 +636,7 @@ function leaveMenu() {
   modal(`<form id="leaveForm" novalidate style="display:grid;gap:14px"><h2>${ic('leave')} ลางาน <span class="en">Leave</span></h2>
    <p class="small muted" style="margin:0">${esc(S.me.code)} ${esc(empName(S.me.code))} · ลาได้เฉพาะวันทำงาน จ.–ศ. ที่ไม่ใช่วันหยุด</p>
    ${can('leaveOthers') ? `<div class="row"><label for="leaveWho" class="small muted">ลาให้ · For (admin)</label><select id="leaveWho">${[...(S.cfg?.employees || [])].sort((a, b) => String(a.batch).localeCompare(String(b.batch)) || byCode(a.code, b.code)).map(e => `<option value="${esc(e.code)}" ${e.code === S.me.code ? 'selected' : ''}>${esc(e.code)} · ${esc(e.name)} (${esc(e.batch)})</option>`).join('')}</select></div>` : ''}
-   <div class="row"><label for="leaveDate" class="small muted">วันที่ลา · Date</label><input type="date" id="leaveDate" min="${minD}" max="${YEAR}-12-31" value="${def}"><button type="submit" class="btn primary">${ic('check')}ลาวันที่เลือก</button></div>
+   <div class="row"><label for="leaveDate" class="small muted">วันที่ลา · Date</label><span class="dpick" style="display:inline-flex;gap:6px;align-items:center;position:relative"><input type="text" id="leaveDate" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10" autocomplete="off" value="" style="width:9.5em" aria-describedby="leaveErr"><button type="button" class="btn" data-act="pickDate" aria-label="เลือกจากปฏิทิน · Pick from calendar" title="เลือกจากปฏิทิน">${ic('cal')}</button><input type="date" id="leaveDatePick" min="${minD}" max="${YEAR}-12-31" tabindex="-1" aria-hidden="true" style="position:absolute;left:0;bottom:0;opacity:0;width:1px;height:1px;pointer-events:none;border:0;padding:0"></span><button type="submit" class="btn primary">${ic('check')}ลาวันที่เลือก</button></div>
    <p id="leaveErr" class="small" style="margin:0;color:var(--danger)" hidden></p>
    <div><h3 style="font-size:15px;margin-bottom:6px">การลาของคุณปี ${YEAR} <span class="en">${mine.length} วัน</span></h3>
    ${mine.length ? `<div class="hist">${mine.map(l => `<div class="hrow"><span class="txt">${esc(fmtDay(l.date))}${inOffice(l.code, l.date) ? '' : ' <span class="small muted">(วันทำงานที่บ้าน)</span>'}</span>${isLocked(l.date) ? '<span class="st">ล็อก</span>' : `<button type="button" class="btn danger" data-leave-ask="${esc(l.id)}">${ic('undo')}ยกเลิกการลา</button>`}</div>`).join('')}</div>` : '<p class="small muted" style="margin:0">ยังไม่มีการลา</p>'}</div>
@@ -540,8 +669,11 @@ function renderTabs() {
   document.getElementById('tabs').innerHTML = [...TABS, ...(showAdminTab() ? [['admin','Admin','','shield']] : [])].map(([k,th,en,i]) => `<button role="tab" aria-selected="${curTab()===k}" data-tab="${k}">${ic(i)}${th} <span class="en">${en}</span></button>`).join('');
 }
 function renderMe() {
-  const sel = document.getElementById('meSel'); const em = S.cfg?.employees || [];
-  sel.innerHTML = `<option value="">— เลือกชื่อ —</option>` + [...em].sort((a, b) => String(a.batch || '').localeCompare(String(b.batch || '')) || byCode(a.code, b.code)).map(e => `<option value="${esc(e.code)}" ${e.code===S.me.code?'selected':''}>${esc(e.code)} · ${esc(e.name)} (${esc(e.batch)})</option>`).join('');
+  const sel = document.getElementById('meSel'); const em = S.cfg?.employees || [], fb = !!AUTH;
+  sel.hidden = fb; document.getElementById('meLbl').hidden = fb;
+  const mt = document.getElementById('meTxt'); mt.hidden = !fb || !S.authed; document.getElementById('logoutBtn').hidden = !fb || !S.authed;
+  if (fb) { if (S.authed) mt.textContent = `${S.me.code} · ${empName(S.me.code)}`; }
+  else sel.innerHTML = `<option value="">— เลือกชื่อ —</option>` + [...em].sort((a, b) => String(a.batch || '').localeCompare(String(b.batch || '')) || byCode(a.code, b.code)).map(e => `<option value="${esc(e.code)}" ${e.code===S.me.code?'selected':''}>${esc(e.code)} · ${esc(e.name)} (${esc(e.batch)})</option>`).join('');
   document.getElementById('onlineTxt').textContent = S.live ? 'ออนไลน์ · live' : (S.offlineWhy || 'โหมดทดลองในเครื่อง · local');
 }
 function setHdr() { const h = document.querySelector('header.top'); if (h) document.documentElement.style.setProperty('--hdr', h.offsetHeight + 'px'); }
@@ -956,7 +1088,7 @@ function vSet() {
   const pv = preview ? Object.values(preview) : [];
   const lockBar = (S.editMode
       ? `<div class="row" style="margin-bottom:10px"><span class="st ok">${ic('wand')} เปิดโหมดแก้ไขอยู่ · Edit mode on</span><button class="btn" data-act="lock">${ic('check')}เสร็จแล้ว ล็อกการแก้ไข</button><span class="small muted">กดบันทึกในแต่ละส่วนก่อนล็อก</span></div>`
-      : `<div class="row" style="margin-bottom:10px"><span class="st">ล็อกอยู่ · Locked</span><button class="btn primary" data-act="unlock">${ic('wand')}แก้ไข</button><span class="small muted">ใส่รหัสผ่านเพื่อแก้รายชื่อ/Batch/วันหยุด${gen ? ' (ไม่สร้างตารางใหม่)' : ' และสร้างตาราง'}</span></div>`);
+      : `<div class="row" style="margin-bottom:10px"><span class="st">ล็อกอยู่ · Locked</span>${isPinAdmin() ? `<button class="btn primary" data-act="unlock">${ic('wand')}แก้ไข</button>` : ''}<span class="small muted">${isPinAdmin() ? 'admin ใส่รหัสผ่านของตัวเอง' : 'เฉพาะ admin'}เพื่อแก้รายชื่อ/Batch/วันหยุด${gen ? ' (ไม่สร้างตารางใหม่)' : ' และสร้างตาราง'}</span></div>`);
   return `${pinCard()}${yearCard()}
   <div class="grid2">
   <div class="card"><div class="sec-h"><div class="badge-ic">${ic('users')}</div><div><h2>1. รายชื่อพนักงาน <span class="en">Employee roster</span></h2><p class="small muted" style="margin:0">${cfg?.employees?.length ? `บันทึกแล้ว ${cfg.employees.length} คน` : 'ข้อมูลตอนนี้เป็นตัวอย่าง (EX…) ให้อัปโหลดไฟล์รายชื่อจริง'}</p></div></div>
@@ -1166,7 +1298,7 @@ const adminCodes = () => [...new Set([PIN_ADMIN, ...((S.admins?.codes) || [])])]
 const isAdminCode = c => adminCodes().includes(c);
 const isPinAdmin = () => !!S.me.code && isAdminCode(S.me.code);
 const isOwner = () => S.me.code === PIN_ADMIN; // กำหนดสิทธิ admin ได้เฉพาะ 580072
-const showAdminTab = () => isOwner() || can('resetPin') || can('generate'); // admin ที่มีสิทธิล้างรหัส เห็นแท็บ Admin เฉพาะส่วนล้างรหัส
+const showAdminTab = () => isOwner() || (!AUTH && can('resetPin')) || can('generate'); // admin ที่มีสิทธิล้างรหัส เห็นแท็บ Admin เฉพาะส่วนล้างรหัส
 const PERMS = [
   ['swapOthers', 'แลกกะ / ย้ายวันแทนคนอื่น', 'เลือกชื่อใครก็ได้ในปฏิทินแล้วแลกกะหรือย้ายวันให้ (ปกติแลกได้เฉพาะชื่อตัวเอง)'],
   ['leaveOthers', 'ลา / ยกเลิกการลาแทนคนอื่น', 'บันทึกลาให้พนักงานคนอื่น และยกเลิกการลาของทุกคน'],
@@ -1176,11 +1308,12 @@ const PERMS = [
   ['generate', 'สร้างตาราง / ล้างการแลกกะทั้งหมด', 'เห็นการ์ด “สร้างตารางอัตโนมัติ” ในแท็บ Admin (ยังต้องกด “แก้ไข” ใส่รหัสก่อนกดปุ่ม)'],
   ['resetPin', 'ล้างรหัสผ่านให้คนที่ลืม', 'เห็นการ์ด “ล้างรหัส” ในแท็บ Admin'],
 ];
+const permList = () => AUTH ? PERMS.filter(p => p[0] !== 'resetPin') : PERMS; // ออนไลน์: ล้างรหัสทำผ่าน Firebase Console
 const permsOf = c => (S.admins?.perms || {})[c] || {};
 const hasPerm = (c, p) => c === PIN_ADMIN || (isAdminCode(c) && permsOf(c)[p] !== false); // admin หลักทำได้ทุกอย่างเสมอ รวมสิทธิที่เพิ่มในอนาคต // admin ใหม่ได้ทุกสิทธิเป็นค่าเริ่มต้น
 function can(p) { return !!S.me.code && hasPerm(S.me.code, p); }
 function adminCard() {
-  if (!can('resetPin')) return '';
+  if (AUTH || !can('resetPin')) return '';
   const others = (S.cfg?.employees || []).filter(e => e.code !== S.me.code && pinOf(e.code)).sort((a, b) => byCode(a.code, b.code));
   return `<div class="card"><div class="sec-h"><div class="badge-ic" style="background:var(--s-soft);color:var(--s-deep)">${ic('shield')}</div><div><h2>ล้างรหัสให้คนที่ลืม <span class="en">Password reset · admin</span></h2><p class="small muted" style="margin:0">ล้างแล้วรหัสจะกลับเป็นรหัสพนักงาน เจ้าของชื่อเปลี่ยนใหม่ได้เองที่แท็บ ตั้งค่า</p></div></div>
     ${others.length ? `<div class="hist">${others.map(e => `<div class="hrow"><span class="txt">${esc(e.code)} ${esc(e.name)}</span><button type="button" class="btn danger" data-pin-reset="${esc(e.code)}">${ic('undo')}ล้างรหัส</button></div>`).join('')}</div>` : '<p class="small muted" style="margin:0">ยังไม่มีใครเปลี่ยนรหัส (ทุกคนใช้รหัสพนักงาน)</p>'}</div>`;
@@ -1212,7 +1345,7 @@ function askAdminAuth() {
    <p style="margin:0"><b>${esc(S.me.code)} ${esc(empName(S.me.code))}</b></p>
    ${pwInput('adminPw', 'รหัสผ่านของคุณ · Your password', 'current-password')}
    <p id="adminPwErr" class="small" style="margin:0;color:var(--danger)" hidden>รหัสผ่านไม่ถูกต้อง · Wrong password</p>
-   <p class="small muted" style="margin:0">${pinOf(S.me.code) ? 'รหัสที่คุณตั้งไว้ในแท็บ ตั้งค่า' : 'ยังไม่เคยเปลี่ยนรหัส: ใช้รหัสพนักงาน'}</p>
+   <p class="small muted" style="margin:0">${AUTH ? 'รหัสผ่านเดียวกับที่ใช้เข้าสู่ระบบ' : pinOf(S.me.code) ? 'รหัสที่คุณตั้งไว้ในแท็บ ตั้งค่า' : 'ยังไม่เคยเปลี่ยนรหัส: ใช้รหัสพนักงาน'}</p>
    <div class="modal-actions"><button type="button" class="btn" data-close="1">ยกเลิก</button><button type="submit" class="btn primary">${ic('check')}เข้า Admin</button></div></form>`);
   document.getElementById('adminPw')?.focus();
 }
@@ -1223,17 +1356,17 @@ function vAdmin() {
   const cand = (S.cfg?.employees || []).filter(e => !isAdminCode(e.code)).sort((a, b) => String(a.batch).localeCompare(String(b.batch)) || byCode(a.code, b.code));
   const rows = list.map(c => {
     const main = c === PIN_ADMIN;
-    const boxes = main ? `<p class="small muted" style="margin:0">${ic('shield')} admin หลักได้ทุกสิทธิเสมอ รวมถึงสิทธิที่จะเพิ่มในอนาคต ไม่ต้องตั้งค่า</p>` : PERMS.map(([k, t]) => `<label><input type="checkbox" data-perm="${esc(c)}|${k}" ${hasPerm(c, k) ? 'checked' : ''}>${esc(t)}</label>`).join('');
-    return `<div class="hrow"><span class="txt"><b>${esc(c)}</b> ${esc(em[c]?.name || '')}${c === S.me.code ? ' <span class="small muted">(คุณ)</span>' : ''}${pinOf(c) ? '' : ' <span class="st">ยังใช้รหัสเริ่มต้น</span>'}</span>${main ? '<span class="st ok">admin หลัก · ทุกสิทธิเสมอ</span>' : `<button type="button" class="btn danger" data-admin-del="${esc(c)}">${ic('x')}ถอดสิทธิ</button>`}<div class="perms">${boxes}</div></div>`;
+    const boxes = main ? `<p class="small muted" style="margin:0">${ic('shield')} admin หลักได้ทุกสิทธิเสมอ รวมถึงสิทธิที่จะเพิ่มในอนาคต ไม่ต้องตั้งค่า</p>` : permList().map(([k, t]) => `<label><input type="checkbox" data-perm="${esc(c)}|${k}" ${hasPerm(c, k) ? 'checked' : ''}>${esc(t)}</label>`).join('');
+    return `<div class="hrow"><span class="txt"><b>${esc(c)}</b> ${esc(em[c]?.name || '')}${c === S.me.code ? ' <span class="small muted">(คุณ)</span>' : ''}${AUTH || pinOf(c) ? '' : ' <span class="st">ยังใช้รหัสเริ่มต้น</span>'}</span>${main ? '<span class="st ok">admin หลัก · ทุกสิทธิเสมอ</span>' : `<button type="button" class="btn danger" data-admin-del="${esc(c)}">${ic('x')}ถอดสิทธิ</button>`}<div class="perms">${boxes}</div></div>`;
   }).join('');
   return `<div class="card"><div class="sec-h"><div class="badge-ic" style="background:var(--me-soft);color:var(--me-deep)">${ic('shield')}</div><div><h2>สิทธิของ admin <span class="en">Admin permissions</span></h2><p class="small muted" style="margin:0">ส่วนกำหนดสิทธิเห็นได้เฉพาะ ${esc(PIN_ADMIN)} · ติ๊กเพื่อกำหนดว่า admin แต่ละคนทำอะไรได้ บันทึกทันทีที่ติ๊ก</p></div></div>
     <h3 style="font-size:15px;margin-bottom:8px">สิทธิที่ให้ได้ <span class="en">Permissions</span></h3>
-    <ul class="perm-list small">${PERMS.map(([, t, d]) => `<li><b>${esc(t)}</b> — ${esc(d)}</li>`).join('')}</ul>
-    <p class="small muted" style="margin:10px 0 0">${ic('lock')} ส่วนที่ตั้งรหัสผ่านไว้ยังต้องใส่รหัสเหมือนเดิมทุกคน: การเปลี่ยน “ฉันคือ” เป็นชื่อคนอื่น และปุ่ม “แก้ไข” ในแท็บ ตั้งค่า</p></div>
+    <ul class="perm-list small">${permList().map(([, t, d]) => `<li><b>${esc(t)}</b> — ${esc(d)}</li>`).join('')}</ul>
+    <p class="small muted" style="margin:10px 0 0">${ic('lock')} ${AUTH ? 'ทุกคนต้องเข้าสู่ระบบด้วยรหัสของตัวเอง · ปุ่ม “แก้ไข” ในแท็บ ตั้งค่า ใช้ได้เฉพาะ admin และต้องใส่รหัสผ่านอีกครั้ง' : 'ส่วนที่ตั้งรหัสผ่านไว้ยังต้องใส่รหัสเหมือนเดิมทุกคน: การเปลี่ยน “ฉันคือ” เป็นชื่อคนอื่น และปุ่ม “แก้ไข” ในแท็บ ตั้งค่า'}</p></div>
   <div class="card"><div class="sec-h"><div class="badge-ic" style="background:var(--s-soft);color:var(--s-deep)">${ic('users')}</div><div><h2>รายชื่อ admin <span class="en">${list.length} คน</span></h2><p class="small muted" style="margin:0">admin ใหม่ได้ทุกสิทธิเป็นค่าเริ่มต้น เอาติ๊กออกเพื่อจำกัด · ${esc(PIN_ADMIN)} เป็น admin หลัก ได้ทุกสิทธิเสมอ ถอดหรือลดสิทธิไม่ได้</p></div></div>
     <div class="hist">${rows}</div>
     <div class="row" style="margin-top:12px"><label for="adminAdd" class="small muted">เพิ่ม admin · Add</label><select id="adminAdd"><option value="">— เลือกพนักงาน —</option>${cand.map(e => `<option value="${esc(e.code)}">${esc(e.code)} · ${esc(e.name)} (${esc(e.batch)})</option>`).join('')}</select><button type="button" class="btn primary" data-act="adminAdd">${ic('check')}เพิ่ม</button></div>
-    <p class="small muted" style="margin:8px 0 0">admin ควรเปลี่ยนรหัสของตัวเองทันที เพราะรหัสเริ่มต้นคือรหัสพนักงานที่ทุกคนเห็น</p></div>${genCard()}${adminCard()}${backupCard()}`;
+    ${AUTH ? '' : '<p class="small muted" style="margin:8px 0 0">admin ควรเปลี่ยนรหัสของตัวเองทันที เพราะรหัสเริ่มต้นคือรหัสพนักงานที่ทุกคนเห็น</p>'}</div>${accountsCard()}${genCard()}${adminCard()}${backupCard()}`;
 }
 function backupCard() {
   return `<div class="card"><div class="sec-h"><div class="badge-ic">${ic('dl')}</div><div><h2>สำรอง / นำเข้าข้อมูล <span class="en">Backup &amp; restore</span></h2><p class="small muted" style="margin:0">เห็นได้เฉพาะ ${esc(PIN_ADMIN)} · ดาวน์โหลดสำรองข้อมูลทั้งหมดเป็นไฟล์ .json หรือนำเข้าไฟล์ backup (ใช้ตอนย้ายระบบครั้งแรก)</p></div></div>
@@ -1264,7 +1397,11 @@ const pinId = code => String(code).replace(/[^A-Za-z0-9_-]/g, '-');
 const pinOf = code => { const p = S.pins[pinId(code)]; return p && p.hash ? p : null; };
 const pinHash = (code, salt, pw) => sha256(`${salt}:${code}:${pw}`);
 // รหัสเริ่มต้นของทุกคน = รหัสพนักงาน จนกว่าจะเปลี่ยนเอง (admin ล้างรหัสแล้วจะกลับมาเป็นรหัสพนักงาน)
-async function checkPw(code, pw) { const p = pinOf(code); if (!p) return pw === String(code); try { return (await pinHash(code, p.salt, pw)) === p.hash; } catch { return false; } }
+async function checkPw(code, pw) {
+  if (AUTH) { S.authErr = ''; const u = AUTH.currentUser; if (!u || !pw || String(code).toLowerCase() !== codeOfEmail(u.email)) return false;
+    try { await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, pw)); return true; }
+    catch (e) { S.authErr = authMsg(e); return false; } }
+  const p = pinOf(code); if (!p) return pw === String(code); try { return (await pinHash(code, p.salt, pw)) === p.hash; } catch { return false; } }
 const newSalt = () => [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, '0')).join('');
 const pwInput = (id, label, ac) => `<label for="${id}" class="small muted">${label}</label><input type="password" id="${id}" autocomplete="${ac}" style="width:100%">`;
 function setMe(code) {
@@ -1284,6 +1421,15 @@ function askSwitch(code) {
   document.getElementById('switchPw')?.focus();
 }
 function pinCard() {
+  if (AUTH) return `<div class="card"><div class="sec-h"><div class="badge-ic">${ic('user')}</div><div><h2>รหัสผ่านของฉัน <span class="en">My password</span></h2><p class="small muted" style="margin:0">ใช้รหัสนี้เข้าสู่ระบบ · อย่างน้อย ${MIN_PW} ตัว · ลืมรหัสให้ admin หลัก ${esc(PIN_ADMIN)} ตั้งรหัสชั่วคราวให้ใหม่</p></div></div>
+    <form id="pinForm" style="display:grid;gap:8px;max-width:360px">
+      <p style="margin:0"><b>${esc(S.me.code)} ${esc(empName(S.me.code))}</b></p>
+      <input type="text" name="username" value="${esc(S.me.code)}" autocomplete="username" hidden>
+      ${pwInput('pinOld', 'รหัสปัจจุบัน · Current', 'current-password')}
+      ${pwInput('pinNew', `รหัสใหม่ (อย่างน้อย ${MIN_PW} ตัว) · New`, 'new-password')}
+      ${pwInput('pinNew2', 'ยืนยันรหัสใหม่ · Confirm', 'new-password')}
+      <p id="pinErr" class="small" style="margin:0;color:var(--danger)" hidden></p>
+      <div class="row"><button type="submit" class="btn primary">${ic('check')}เปลี่ยนรหัส</button></div></form></div>`;
   const code = S.me.code, has = code && pinOf(code);
   const others = (S.cfg?.employees || []).filter(e => e.code !== S.me.code && pinOf(e.code)).sort((a, b) => byCode(a.code, b.code));
   const body = !code
@@ -1302,12 +1448,37 @@ document.addEventListener('submit', async ev => {
   if (ev.target.id === 'adminAuthForm') {
     ev.preventDefault();
     const pw = document.getElementById('adminPw');
-    if (!(await checkPw(S.me.code, pw.value))) { document.getElementById('adminPwErr').hidden = false; pw.select(); return; }
+    if (!(await checkPw(S.me.code, pw.value))) { const er = document.getElementById('adminPwErr'); if (S.authErr) er.textContent = S.authErr; er.hidden = false; pw.select(); return; }
     modal(''); S.adminOk = true; S.editMode = false; render();
+    return;
+  }
+  if (ev.target.id === 'loginForm') {
+    ev.preventDefault();
+    const code = document.getElementById('loginCode').value.trim(), pw = document.getElementById('loginPw').value;
+    const ce = document.getElementById('loginCodeErr'), er = document.getElementById('loginErr'), btn = document.getElementById('loginBtn');
+    ce.hidden = er.hidden = true;
+    if (!code) { ce.textContent = 'กรอกรหัสพนักงาน'; ce.hidden = false; return; }
+    if (!CODE_RE.test(code)) { ce.textContent = 'รหัสพนักงานใช้ได้เฉพาะตัวเลขหรือตัวอักษรภาษาอังกฤษ'; ce.hidden = false; return; }
+    if (!pw) { er.textContent = 'กรอกรหัสผ่าน'; er.hidden = false; return; }
+    btn.disabled = true;
+    try { await AUTH.signInWithEmailAndPassword(emailOf(code), pw); } // สำเร็จแล้ว onAuth จะทำต่อ
+    catch (e) { er.textContent = authMsg(e); er.hidden = false; btn.disabled = false; document.getElementById('loginPw').select(); }
+    return;
+  }
+  if (ev.target.id === 'newPwForm') {
+    ev.preventDefault();
+    const a = document.getElementById('npw1').value, b = document.getElementById('npw2').value, er = document.getElementById('npwErr'), btn = document.getElementById('npwBtn');
+    const fail = m => { er.textContent = m; er.hidden = false; };
+    const bad = pwProblem(a, S.me.code); if (bad) return fail(bad);
+    if (a !== b) return fail('รหัสผ่านสองช่องไม่ตรงกัน');
+    btn.disabled = true;
+    try { await AUTH.currentUser.updatePassword(a); await store.markPw(codeOfEmail(AUTH.currentUser.email), AUTH.currentUser.uid); toast('ตั้งรหัสผ่านแล้ว · Password set'); enterApp(); }
+    catch (e) { btn.disabled = false; if (/requires-recent-login/.test(e?.code || '')) { await logout(); return; } fail(authMsg(e)); }
     return;
   }
   if (ev.target.id === 'switchForm') {
     ev.preventDefault();
+    if (AUTH) return;
     const code = ev.target.dataset.code, pw = document.getElementById('switchPw');
     const ok = await checkPw(code, pw.value);
     if (!ok) { document.getElementById('switchErr').hidden = false; pw.select(); return; }
@@ -1317,6 +1488,14 @@ document.addEventListener('submit', async ev => {
     ev.preventDefault();
     const code = S.me.code, cur = pinOf(code), er = document.getElementById('pinErr'), v = id => document.getElementById(id)?.value || '';
     const fail = m => { er.textContent = m; er.hidden = false; };
+    if (AUTH) {
+      if (!(await checkPw(code, v('pinOld')))) return fail(S.authErr || 'รหัสปัจจุบันไม่ถูกต้อง');
+      const bad = pwProblem(v('pinNew'), code); if (bad) return fail(bad);
+      if (v('pinNew') !== v('pinNew2')) return fail('รหัสใหม่สองช่องไม่ตรงกัน');
+      try { await AUTH.currentUser.updatePassword(v('pinNew')); await store.markPw(codeOfEmail(AUTH.currentUser.email), AUTH.currentUser.uid); toast('เปลี่ยนรหัสแล้ว'); ev.target.reset(); er.hidden = true; }
+      catch (e) { fail(authMsg(e)); }
+      return;
+    }
     if (!(await checkPw(code, v('pinOld')))) return fail(cur ? 'รหัสปัจจุบันไม่ถูกต้อง' : 'รหัสปัจจุบันไม่ถูกต้อง (รหัสเริ่มต้นคือรหัสพนักงานของคุณ)');
     if (v('pinNew') === String(code)) return fail('รหัสใหม่ต้องไม่ใช่รหัสพนักงาน');
     if (v('pinNew').length < 4) return fail('รหัสใหม่ต้องมีอย่างน้อย 4 ตัว');
@@ -1327,12 +1506,13 @@ document.addEventListener('submit', async ev => {
   }
 });
 
-// ถามรหัสผ่านก่อนเปิดโหมดแก้ไข (เก็บเป็นค่า SHA-256 ไม่เก็บรหัสจริงในหน้า)
-const UNLOCK_HASH = '0519feddb811c2d2e437fa8fd432982c18e822d102c081b69888f697d2f6872f';
+// โหมดแก้ไขรายชื่อ/วันหยุด: เฉพาะ admin และต้องใส่รหัสผ่านของตัวเองอีกครั้ง (ไม่มีรหัสกลางในโค้ดแล้ว)
 async function sha256(t) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
 function askUnlock() {
+  if (!isPinAdmin()) { toast('แก้ไขรายชื่อ/วันหยุดได้เฉพาะ admin'); return; }
   modal(`<form id="unlockForm" style="display:grid;gap:14px"><h2>${ic('wand')} ใส่รหัสผ่านเพื่อแก้ไข <span class="en">Password required</span></h2>
-   <label for="unlockPw" class="small muted">รหัสผ่าน · Password</label>
+   <p style="margin:0"><b>${esc(S.me.code)} ${esc(empName(S.me.code))}</b> · admin</p>
+   <label for="unlockPw" class="small muted">รหัสผ่านของคุณ · Your password</label>
    <input type="password" id="unlockPw" autocomplete="current-password" style="font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 10px;min-height:38px">
    <p id="unlockErr" class="small" style="margin:0;color:var(--danger)" hidden>รหัสผ่านไม่ถูกต้อง · Wrong password</p>
    <div class="modal-actions"><button type="button" class="btn" data-close="1">ยกเลิก</button><button type="submit" class="btn primary">${ic('check')}ตกลง</button></div></form>`);
@@ -1342,7 +1522,11 @@ document.addEventListener('submit', ev => {
   if (ev.target.id !== 'leaveForm') return;
   ev.preventDefault();
   const who = document.getElementById('leaveWho')?.value || S.me.code;
-  const d = document.getElementById('leaveDate').value, why = leaveBlock(who, d), er = document.getElementById('leaveErr');
+  const er = document.getElementById('leaveErr'), raw = document.getElementById('leaveDate').value.trim();
+  if (!raw) { er.textContent = 'เลือกวันที่ลาก่อน (dd/mm/yyyy)'; er.hidden = false; document.getElementById('leaveDate').focus(); return; }
+  const d = parseDMY(raw);
+  if (!d) { er.textContent = 'วันที่ไม่ถูกต้อง กรอกแบบ dd/mm/yyyy เช่น 15/12/' + YEAR; er.hidden = false; document.getElementById('leaveDate').select(); return; }
+  const why = leaveBlock(who, d);
   if (why) { er.textContent = why; er.hidden = false; return; }
   askLeave(d, who);
 });
@@ -1350,8 +1534,8 @@ document.addEventListener('submit', async ev => {
   if (ev.target.id !== 'unlockForm') return;
   ev.preventDefault();
   const pw = document.getElementById('unlockPw');
-  let ok = false; try { ok = (await sha256(pw.value)) === UNLOCK_HASH; } catch {}
-  if (!ok) { document.getElementById('unlockErr').hidden = false; pw.select(); return; }
+  const ok = isPinAdmin() && await checkPw(S.me.code, pw.value);
+  if (!ok) { const er = document.getElementById('unlockErr'); er.textContent = !isPinAdmin() ? 'เฉพาะ admin' : (S.authErr || 'รหัสผ่านไม่ถูกต้อง · Wrong password'); er.hidden = false; pw.select(); return; }
   modal(''); S.editMode = true; S.rosterDraft = S.cfg?.employees?.length ? cloneEmps(S.cfg.employees) : null; S.draftHol = null; render(); toast('เปิดโหมดแก้ไขแล้ว · Edit mode on');
 });
 
@@ -1385,6 +1569,9 @@ document.addEventListener('click', async ev => {
     if (a === 'saveHol') saveHol();
     if (a === 'generate' && can('generate')) generate();
     if (a === 'unlock') askUnlock();
+    if (a === 'logout') logout();
+    if (a === 'pickDate') { const pk = document.getElementById('leaveDatePick'), t = document.getElementById('leaveDate'); if (pk) { const cur = parseDMY(t?.value); pk.value = cur || ''; try { pk.showPicker(); } catch { pk.style.pointerEvents = 'auto'; pk.focus(); pk.click(); } } }
+    if (a === 'bulkCreate') bulkCreate();
     if (a === 'adminAuth') askAdminAuth();
     if (a === 'backupDl' && isOwner() && S.adminOk) backupDl();
     if (a === 'restoreOk' && isOwner() && S.adminOk && pendingRestore) { const cols = pendingRestore; pendingRestore = null; modal(''); try { const n = await store.restore(cols); toast(`นำเข้าข้อมูลแล้ว ${n} รายการ`); } catch (e) { writeFail(e); } }
@@ -1405,16 +1592,18 @@ document.addEventListener('click', async ev => {
   }
 });
 document.addEventListener('input', ev => {
+  if (ev.target.id === 'leaveDate') { const el = ev.target; if (ev.inputType && ev.inputType.startsWith('delete')) return; const dg = el.value.replace(/\D/g, '').slice(0, 8); if (/^[\d/]*$/.test(el.value)) el.value = dg.length > 4 ? `${dg.slice(0, 2)}/${dg.slice(2, 4)}/${dg.slice(4)}` : dg.length > 2 ? `${dg.slice(0, 2)}/${dg.slice(2)}` : dg; document.getElementById('leaveErr').hidden = true; }
   if (ev.target.id === 'filter') { S.filter = ev.target.value; const pos = ev.target.selectionStart; render(); const f = document.getElementById('filter'); f.focus(); f.setSelectionRange(pos, pos); }
   if (ev.target.dataset?.ri !== undefined && S.rosterDraft && ev.target.tagName === 'INPUT') { const r = S.rosterDraft[+ev.target.dataset.ri]; if (r) r[ev.target.dataset.f] = ev.target.value; }
   if (ev.target.dataset?.hf === 'name' && S.draftHol) { const h = S.draftHol[+ev.target.dataset.hi]; if (h) h.name = ev.target.value; }
 });
 document.addEventListener('change', ev => {
+  if (ev.target.id === 'leaveDatePick') { const t = document.getElementById('leaveDate'); if (t && ev.target.value) { t.value = dmy(ev.target.value); document.getElementById('leaveErr').hidden = true; t.focus(); } }
   if (ev.target.id === 'holMonth') { S.holMonth = ev.target.value; render(); document.getElementById('holMonth')?.focus(); }
   if (ev.target.dataset?.hf === 'date' && S.draftHol) { const h = S.draftHol[+ev.target.dataset.hi]; if (h) { h.date = ev.target.value; render(); } }
   if (ev.target.id === 'yearSel') { setYear(+ev.target.value); document.getElementById('yearSel')?.focus(); }
   if (ev.target.id === 'monthSel') { S.month = +ev.target.value; render(); document.getElementById('monthSel')?.focus(); }
-  if (ev.target.id === 'meSel') { askSwitch(ev.target.value); }
+  if (ev.target.id === 'meSel' && !AUTH) { askSwitch(ev.target.value); }
   if (ev.target.dataset?.perm && isOwner()) { const [c, k] = ev.target.dataset.perm.split('|'); if (c === PIN_ADMIN) return; const perms = JSON.parse(JSON.stringify(S.admins?.perms || {})); perms[c] = { ...(perms[c] || {}), [k]: ev.target.checked }; saveAdmins(adminCodes(), perms).then(ok => ok && toast(`${ev.target.checked ? 'ให้' : 'ถอน'}สิทธิ “${PERMS.find(p => p[0] === k)?.[1]}” ของ ${c} แล้ว`)); }
   if (ev.target.id === 'restoreFile' && ev.target.files[0]) { if (isOwner() && S.adminOk) restoreFile(ev.target.files[0]); ev.target.value = ''; }
   if (ev.target.id === 'file' && ev.target.files[0]) { importFile(ev.target.files[0]); ev.target.value = ''; }
@@ -1429,25 +1618,28 @@ document.addEventListener('dragend', () => document.querySelectorAll('.day.drop'
 
 /* ---------- boot ---------- */
 function start() {
-  store.onCfgs(m => { S.cfgs = m || {}; const c = S.cfgs[YEAR]; S.cfg = c ? JSON.parse(JSON.stringify(c)) : null; S.cfgLoaded = true; render(); });
+  store.onCfgs(m => { S.cfgs = m || {}; const c = S.cfgs[YEAR]; S.cfg = c ? JSON.parse(JSON.stringify(c)) : null; S.cfgLoaded = true; normMe(); render(); });
   store.onChanges(list => { S.changes = list; render(); });
   store.onLeaves(list => { S.leaves = list; render(); });
   store.onAdmins(a => { S.admins = a; render(); });
-  store.onPins(m => { S.pins = m || {}; if (S.tab === 'set' || S.tab === 'admin') render(); });
+  if (!AUTH) store.onPins(m => { S.pins = m || {}; if (S.tab === 'set' || S.tab === 'admin') render(); }); // ออนไลน์ใช้รหัสของ Firebase แทน
 }
 async function boot() {
   render();
   // รองรับทั้งชื่อ FIREBASE_CONFIG และ firebaseConfig (ชื่อที่ Firebase Console ให้มา) กันวางผิดชื่อแล้วเว็บค้าง
-  const FB_CFG = (typeof FIREBASE_CONFIG !== 'undefined' && FIREBASE_CONFIG) || (typeof firebaseConfig !== 'undefined' && firebaseConfig) || {};
+  FB_CFG = (typeof FIREBASE_CONFIG !== 'undefined' && FIREBASE_CONFIG) || (typeof firebaseConfig !== 'undefined' && firebaseConfig) || {};
   const cfgOk = FB_CFG.apiKey && FB_CFG.projectId;
   if (cfgOk && window.firebase) {
     try {
       firebase.initializeApp(FB_CFG);
-      const cred = await firebase.auth().signInAnonymously(); // เข้าระบบแบบไม่ระบุตัวตน (ไม่ต้องมีบัญชี)
       const db = firebase.firestore();
       try { db.settings({ ignoreUndefinedProperties: true }); } catch {}
       store = dbStore(db); S.live = true;
-      S.me.id = cred.user?.uid || null;
+      AUTH = firebase.auth();
+      try { await AUTH.setPersistence(firebase.auth.Auth.Persistence.LOCAL); } catch {}
+      render(); gateLogin();
+      AUTH.onAuthStateChanged(u => { onAuth(u).catch(e => { console.error(e); gateLogin(authMsg(e)); }); });
+      return; // เริ่มโหลดข้อมูลหลังเข้าสู่ระบบสำเร็จ (enterApp)
     } catch (e) {
       console.error(e);
       S.offlineWhy = 'เชื่อมฐานข้อมูลไม่ได้ (' + (e?.code || 'error') + ') · local';
@@ -1459,6 +1651,7 @@ async function boot() {
     S.offlineWhy = 'ยังไม่ได้ตั้งค่า Firebase · โหมดทดลองในเครื่อง';
   }
   if (!store) store = localStore();
+  S.me.code = lsGet('rota.me') || ''; // โหมดทดลองในเครื่อง: เลือกชื่อแบบเดิม
   if (!S.me.id) { let cid = lsGet('rota.cid'); if (!cid) { cid = 'local-' + Math.random().toString(36).slice(2, 10); lsSet('rota.cid', cid); } S.me.id = cid; }
   start();
 }
